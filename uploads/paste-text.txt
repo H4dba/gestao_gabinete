@@ -1,0 +1,63 @@
+ABAS/CATEGORIAS DE DEMANDA DO SISTEMA
+
+1. Infraestrutura urbana
+   - Asfalto / pavimentação
+   - Tapa-buraco
+   - Iluminação pública
+   - Saneamento básico
+   - Drenagem / combate a enchentes
+   - Calçada e acessibilidade
+   - Sinalização de trânsito (faixa, lombada, semáforo)
+
+2. Saúde
+   - Consulta / exame
+   - Vaga em hospital
+   - Remédio / medicamento
+   - Reforma de posto de saúde
+   - Ambulância / transporte de paciente (urgência)
+
+3. Transporte
+   - Solicitação de traslado para atendimento médico
+   - Linha de ônibus
+   - Ponto de parada
+   - Transporte escolar
+   - Transporte público em geral
+
+4. Educação
+   - Vaga em escola / creche
+   - Reforma de escola
+   - Material escolar
+
+5. Assistência social
+   - Cesta básica
+   - Auxílio / benefício social
+   - Moradia / habitação
+   - Doação de móveis / roupas
+
+6. Segurança pública
+   - Policiamento na região
+   - Câmeras de monitoramento
+   - Iluminação para segurança
+
+7. Meio ambiente e zeladoria
+   - Limpeza urbana / coleta de lixo
+   - Poda de árvore
+   - Praça e área de lazer
+   - Animais (castração / resgate)
+
+8. Emprego e renda
+   - Solicitação de emprego
+   - Qualificação profissional / curso
+
+9. Documentação e atendimento
+   - Solicitação de informação
+   - Emissão de documentos (RG, CPF, carteira de trabalho)
+
+10. Atuação legislativa
+    - Projeto de lei
+    - Indicação / requerimento
+    - Emenda parlamentar (verba)
+    - Audiência pública
+
+11. Outros
+    - Demandas que não se encaixam nas categorias acima

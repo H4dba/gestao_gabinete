@@ -1,0 +1,31 @@
+{
+    "title": "agents",
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "integer",
+            "description": "Auto-increment primary key"
+        },
+        "name": {
+            "type": "string",
+            "description": "Agent display name"
+        },
+        "username": {
+            "type": "string",
+            "description": "Login username"
+        },
+        "password": {
+            "type": "string",
+            "description": "Login password/PIN"
+        },
+        "role": {
+            "type": "string",
+            "description": "Role: admin or agent"
+        }
+    },
+    "required": [
+        "name",
+        "username",
+        "role"
+    ]
+}

@@ -1,0 +1,120 @@
+{
+    "title": "demands",
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "integer",
+            "description": "Auto-increment primary key"
+        },
+        "user_id": {
+            "type": "string",
+            "description": "Agent ID who created the demand"
+        },
+        "agent_name": {
+            "type": "string",
+            "description": "Agent name"
+        },
+        "requester_name": {
+            "type": "string",
+            "description": "Requester full name"
+        },
+        "requester_birthdate": {
+            "type": "string",
+            "description": "Requester date of birth"
+        },
+        "requester_phone": {
+            "type": "string",
+            "description": "Requester phone number"
+        },
+        "has_whatsapp": {
+            "type": "boolean",
+            "description": "Whether requester has WhatsApp"
+        },
+        "accepts_updates": {
+            "type": "boolean",
+            "description": "Whether requester accepts communications and updates"
+        },
+        "address": {
+            "type": "string",
+            "description": "Requester address"
+        },
+        "neighborhood": {
+            "type": "string",
+            "description": "Requester neighborhood (bairro)"
+        },
+        "district": {
+            "type": "string",
+            "description": "Requester district (distrito)"
+        },
+        "reference_point": {
+            "type": "string",
+            "description": "Reference point near address"
+        },
+        "demand_same_address": {
+            "type": "boolean",
+            "description": "Whether demand location is same as requester address"
+        },
+        "demand_address": {
+            "type": "string",
+            "description": "Demand location address (if different)"
+        },
+        "demand_neighborhood": {
+            "type": "string",
+            "description": "Demand location neighborhood (if different)"
+        },
+        "demand_district": {
+            "type": "string",
+            "description": "Demand location district (if different)"
+        },
+        "demand_reference_point": {
+            "type": "string",
+            "description": "Demand location reference point (if different)"
+        },
+        "description": {
+            "type": "string",
+            "description": "Demand description"
+        },
+        "category": {
+            "type": "string",
+            "description": "Demand category"
+        },
+        "subcategory": {
+            "type": "string",
+            "description": "Demand subcategory"
+        },
+        "photo_keys": {
+            "type": "string",
+            "description": "JSON array of photo object keys"
+        },
+        "is_at_location": {
+            "type": "boolean",
+            "description": "Whether agent is at the demand location for GPS"
+        },
+        "latitude": {
+            "type": "number",
+            "description": "GPS latitude"
+        },
+        "longitude": {
+            "type": "number",
+            "description": "GPS longitude"
+        },
+        "status": {
+            "type": "string",
+            "description": "Demand status"
+        },
+        "admin_feedback": {
+            "type": "string",
+            "description": "Admin feedback on the demand"
+        }
+    },
+    "required": [
+        "user_id",
+        "agent_name",
+        "requester_name",
+        "requester_phone",
+        "address",
+        "description",
+        "category",
+        "status"
+    ]
+}

@@ -1,0 +1,68 @@
+# Core / System
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+.atoms/reports/
+
+# IDEs and Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+
+# Node / Frontend Build
+node_modules/
+/app/frontend/node_modules/
+dist/
+/app/frontend/dist/
+.npm/
+.eslintcache
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Python / Backend Build
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+**/venv/
+**/.venv/
+ENV/
+env/
+.venv_smoke/
+/app/backend/.venv_smoke/
+_uploads_smoke/
+/app/backend/_uploads_smoke/
+
+# Databases
+*.db
+*.db-journal
+/app/backend/smoke_test.db
+/app/backend/smoke_test.db-journal
+/pgdata/
+pgdata/
+
+# Environment and Secrets
+.env
+.env*.local
+**/app/.env
+
+# Application logs
+logs/
+/logs/
+/app/backend/logs/
+**/logs/
+**/*.log
+
+# User Uploads
+/app/uploads/

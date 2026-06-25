@@ -1,0 +1,16 @@
+{
+  "status": "success",
+  "results": [
+    {
+      "status": "success",
+      "filename": "bg-neighborhood-street.jpg",
+      "url": "https://mgx-backend-cdn.metadl.com/generate/images/1353466/2026-06-18/qy2fuxqcaigq/bg-neighborhood-street.png",
+      "path": "https://mgx-backend-cdn.metadl.com/generate/images/1353466/2026-06-18/qy2fuxqcaigq/bg-neighborhood-street.png",
+      "absolute_path": "https://mgx-backend-cdn.metadl.com/generate/images/1353466/2026-06-18/qy2fuxqcaigq/bg-neighborhood-street.png"
+    }
+  ],
+  "success_count": 1,
+  "failed_count": 0,
+  "running_count": 0,
+  "message": "Generated 1/1 images total"
+}
