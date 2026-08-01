@@ -518,7 +518,6 @@ class DatabaseManager:
         # 3. The double-checked locking pattern above ensures only one request proceeds to initialization
         try:
             await self.init_db()
-            await self.create_tables()
             logger.info("Lazy database initialization completed successfully")
         except Exception as e:
             logger.error(f"Failed to lazy initialize database: {e}", exc_info=True)

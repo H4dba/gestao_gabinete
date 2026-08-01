@@ -1,14 +1,14 @@
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { MapPin, Phone, Calendar } from 'lucide-react';
-import { Demand } from '@/lib/types';
+import { Demand, taxonomyLabel } from '@/lib/types';
 import { statusMeta } from '@/lib/status';
 import { openDaysInfo, formatDateBR } from '@/lib/format';
 
 interface DemandCardProps {
   demand: Demand;
   onClick?: () => void;
-  /** Show area name (useful in the "tasks" tab and admin list) */
+  /** Show the category/subcategory (useful in the "tasks" tab and admin list) */
   showArea?: boolean;
 }
 
@@ -32,7 +32,7 @@ export default function DemandCard({ demand, onClick, showArea = true }: DemandC
           <div className="min-w-0">
             <p className="font-semibold text-gray-900 truncate">{demand.requester_name}</p>
             {showArea && demand.area_name && (
-              <p className="text-sm text-muted-foreground truncate">{demand.area_name}</p>
+              <p className="text-sm text-muted-foreground truncate">{taxonomyLabel(demand)}</p>
             )}
           </div>
           <div className="flex flex-col items-end gap-1 shrink-0">

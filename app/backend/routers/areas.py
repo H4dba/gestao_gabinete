@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.database import get_db
 from dependencies.session_auth import get_current_agent, require_admin
 from models.agents import Agents
-from models.areas import AreaMembers, Areas
+from models.areas import AreaMembers, Areas, SubareaMembers, Subareas
 from models.demands import Demands
 
 logger = logging.getLogger(__name__)
@@ -27,8 +27,39 @@ class AreaUpdate(BaseModel):
     active: Optional[bool] = None
 
 
+class SubareaCreate(BaseModel):
+    name: str
+    active: Optional[bool] = True
+
+
+class SubareaUpdate(BaseModel):
+    name: Optional[str] = None
+    active: Optional[bool] = None
+
+
 class MemberRequest(BaseModel):
     agent_id: int
+
+
+async def _get_area_or_404(area_id: int, db: AsyncSession) -> Areas:
+    area = (await db.execute(select(Areas).where(Areas.id == area_id))).scalars().first()
+    if not area:
+        raise HTTPException(status_code=404, detail="Categoria não encontrada")
+    return area
+
+
+async def _get_subarea_or_404(subarea_id: int, db: AsyncSession) -> Subareas:
+    sub = (await db.execute(select(Subareas).where(Subareas.id == subarea_id))).scalars().first()
+    if not sub:
+        raise HTTPException(status_code=404, detail="Subcategoria não encontrada")
+    return sub
+
+
+async def _get_agent_or_404(agent_id: int, db: AsyncSession) -> Agents:
+    agent = (await db.execute(select(Agents).where(Agents.id == agent_id))).scalars().first()
+    if not agent or agent.role != "agent":
+        raise HTTPException(status_code=404, detail="Usuário não encontrado")
+    return agent
 
 
 @router.get("/areas")
@@ -37,16 +68,33 @@ async def list_areas(
     _agent: Agents = Depends(get_current_agent),
     db: AsyncSession = Depends(get_db),
 ):
-    """List areas (any authenticated user). Used for the demand form and filters."""
+    """Categories with their subcategories nested (any authenticated user).
+    Used by the demand form and by the admin filters."""
     query = select(Areas)
     if not include_inactive:
         query = query.where(Areas.active.is_(True))
-    query = query.order_by(Areas.name)
-    result = await db.execute(query)
+    areas = (await db.execute(query.order_by(Areas.name))).scalars().all()
+
+    sub_query = select(Subareas)
+    if not include_inactive:
+        sub_query = sub_query.where(Subareas.active.is_(True))
+    subareas = (await db.execute(sub_query.order_by(Subareas.name))).scalars().all()
+
+    by_area = {}
+    for s in subareas:
+        by_area.setdefault(s.area_id, []).append(
+            {"id": s.id, "area_id": s.area_id, "name": s.name, "active": s.active}
+        )
+
     return {
         "items": [
-            {"id": a.id, "name": a.name, "active": a.active}
-            for a in result.scalars().all()
+            {
+                "id": a.id,
+                "name": a.name,
+                "active": a.active,
+                "subareas": by_area.get(a.id, []),
+            }
+            for a in areas
         ]
     }
 
@@ -70,6 +118,33 @@ async def admin_list_areas(
     )
     demand_counts = {row[0]: row[1] for row in demand_rows.all()}
 
+    subareas = (await db.execute(select(Subareas).order_by(Subareas.name))).scalars().all()
+
+    sub_member_rows = await db.execute(
+        select(SubareaMembers.subarea_id, func.count(SubareaMembers.id)).group_by(
+            SubareaMembers.subarea_id
+        )
+    )
+    sub_member_counts = {row[0]: row[1] for row in sub_member_rows.all()}
+
+    sub_demand_rows = await db.execute(
+        select(Demands.subarea_id, func.count(Demands.id)).group_by(Demands.subarea_id)
+    )
+    sub_demand_counts = {row[0]: row[1] for row in sub_demand_rows.all()}
+
+    subs_by_area = {}
+    for s in subareas:
+        subs_by_area.setdefault(s.area_id, []).append(
+            {
+                "id": s.id,
+                "area_id": s.area_id,
+                "name": s.name,
+                "active": s.active,
+                "member_count": sub_member_counts.get(s.id, 0),
+                "demand_count": sub_demand_counts.get(s.id, 0),
+            }
+        )
+
     return {
         "items": [
             {
@@ -78,6 +153,7 @@ async def admin_list_areas(
                 "active": a.active,
                 "member_count": member_counts.get(a.id, 0),
                 "demand_count": demand_counts.get(a.id, 0),
+                "subareas": subs_by_area.get(a.id, []),
             }
             for a in areas
         ]
@@ -92,11 +168,11 @@ async def create_area(
 ):
     name = (data.name or "").strip()
     if not name:
-        raise HTTPException(status_code=400, detail="Nome da área é obrigatório")
+        raise HTTPException(status_code=400, detail="Nome da categoria é obrigatório")
 
     existing = await db.execute(select(Areas).where(func.lower(Areas.name) == name.lower()))
     if existing.scalars().first():
-        raise HTTPException(status_code=400, detail="Já existe uma área com esse nome")
+        raise HTTPException(status_code=400, detail="Já existe uma categoria com esse nome")
 
     area = Areas(name=name, active=data.active if data.active is not None else True)
     db.add(area)
@@ -112,20 +188,17 @@ async def update_area(
     _admin: Agents = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(select(Areas).where(Areas.id == area_id))
-    area = result.scalars().first()
-    if not area:
-        raise HTTPException(status_code=404, detail="Área não encontrada")
+    area = await _get_area_or_404(area_id, db)
 
     if data.name is not None:
         new_name = data.name.strip()
         if not new_name:
-            raise HTTPException(status_code=400, detail="Nome da área é obrigatório")
+            raise HTTPException(status_code=400, detail="Nome da categoria é obrigatório")
         dup = await db.execute(
             select(Areas).where(func.lower(Areas.name) == new_name.lower(), Areas.id != area_id)
         )
         if dup.scalars().first():
-            raise HTTPException(status_code=400, detail="Já existe uma área com esse nome")
+            raise HTTPException(status_code=400, detail="Já existe uma categoria com esse nome")
         area.name = new_name
     if data.active is not None:
         area.active = data.active
@@ -141,16 +214,20 @@ async def delete_area(
     _admin: Agents = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(select(Areas).where(Areas.id == area_id))
-    area = result.scalars().first()
-    if not area:
-        raise HTTPException(status_code=404, detail="Área não encontrada")
+    area = await _get_area_or_404(area_id, db)
 
-    # Remove membership links; existing demands keep their area_name snapshot.
+    # Remove memberships and subcategories; existing demands keep their
+    # area_name/subarea_name snapshots.
+    sub_ids = [
+        r[0] for r in (await db.execute(select(Subareas.id).where(Subareas.area_id == area_id))).all()
+    ]
+    if sub_ids:
+        await db.execute(delete(SubareaMembers).where(SubareaMembers.subarea_id.in_(sub_ids)))
+        await db.execute(delete(Subareas).where(Subareas.id.in_(sub_ids)))
     await db.execute(delete(AreaMembers).where(AreaMembers.area_id == area_id))
     await db.delete(area)
     await db.commit()
-    return {"message": "Área excluída com sucesso"}
+    return {"message": "Categoria excluída com sucesso"}
 
 
 @router.get("/admin/areas/{area_id}/members")
@@ -175,12 +252,8 @@ async def add_area_member(
     _admin: Agents = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    area = (await db.execute(select(Areas).where(Areas.id == area_id))).scalars().first()
-    if not area:
-        raise HTTPException(status_code=404, detail="Área não encontrada")
-    agent = (await db.execute(select(Agents).where(Agents.id == data.agent_id))).scalars().first()
-    if not agent or agent.role != "agent":
-        raise HTTPException(status_code=404, detail="Agente não encontrado")
+    await _get_area_or_404(area_id, db)
+    await _get_agent_or_404(data.agent_id, db)
 
     existing = await db.execute(
         select(AreaMembers).where(
@@ -190,7 +263,7 @@ async def add_area_member(
     if not existing.scalars().first():
         db.add(AreaMembers(area_id=area_id, agent_id=data.agent_id))
         await db.commit()
-    return {"message": "Agente vinculado à área"}
+    return {"message": "Usuário vinculado à categoria"}
 
 
 @router.delete("/admin/areas/{area_id}/members/{agent_id}")
@@ -206,4 +279,151 @@ async def remove_area_member(
         )
     )
     await db.commit()
-    return {"message": "Agente desvinculado da área"}
+    return {"message": "Usuário desvinculado da categoria"}
+
+
+# ---------- Subcategories ----------
+@router.get("/admin/areas/{area_id}/subareas")
+async def list_subareas(
+    area_id: int,
+    _admin: Agents = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    await _get_area_or_404(area_id, db)
+    result = await db.execute(
+        select(Subareas).where(Subareas.area_id == area_id).order_by(Subareas.name)
+    )
+    return {
+        "items": [
+            {"id": s.id, "area_id": s.area_id, "name": s.name, "active": s.active}
+            for s in result.scalars().all()
+        ]
+    }
+
+
+@router.post("/admin/areas/{area_id}/subareas")
+async def create_subarea(
+    area_id: int,
+    data: SubareaCreate,
+    _admin: Agents = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    await _get_area_or_404(area_id, db)
+    name = (data.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Nome da subcategoria é obrigatório")
+
+    existing = await db.execute(
+        select(Subareas).where(
+            Subareas.area_id == area_id, func.lower(Subareas.name) == name.lower()
+        )
+    )
+    if existing.scalars().first():
+        raise HTTPException(
+            status_code=400, detail="Já existe uma subcategoria com esse nome nesta categoria"
+        )
+
+    sub = Subareas(area_id=area_id, name=name, active=data.active if data.active is not None else True)
+    db.add(sub)
+    await db.commit()
+    await db.refresh(sub)
+    return {"id": sub.id, "area_id": sub.area_id, "name": sub.name, "active": sub.active}
+
+
+@router.put("/admin/subareas/{subarea_id}")
+async def update_subarea(
+    subarea_id: int,
+    data: SubareaUpdate,
+    _admin: Agents = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    sub = await _get_subarea_or_404(subarea_id, db)
+
+    if data.name is not None:
+        new_name = data.name.strip()
+        if not new_name:
+            raise HTTPException(status_code=400, detail="Nome da subcategoria é obrigatório")
+        dup = await db.execute(
+            select(Subareas).where(
+                Subareas.area_id == sub.area_id,
+                func.lower(Subareas.name) == new_name.lower(),
+                Subareas.id != subarea_id,
+            )
+        )
+        if dup.scalars().first():
+            raise HTTPException(
+                status_code=400, detail="Já existe uma subcategoria com esse nome nesta categoria"
+            )
+        sub.name = new_name
+    if data.active is not None:
+        sub.active = data.active
+
+    await db.commit()
+    await db.refresh(sub)
+    return {"id": sub.id, "area_id": sub.area_id, "name": sub.name, "active": sub.active}
+
+
+@router.delete("/admin/subareas/{subarea_id}")
+async def delete_subarea(
+    subarea_id: int,
+    _admin: Agents = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    sub = await _get_subarea_or_404(subarea_id, db)
+    # Demands keep their subarea_name snapshot.
+    await db.execute(delete(SubareaMembers).where(SubareaMembers.subarea_id == subarea_id))
+    await db.delete(sub)
+    await db.commit()
+    return {"message": "Subcategoria excluída com sucesso"}
+
+
+@router.get("/admin/subareas/{subarea_id}/members")
+async def list_subarea_members(
+    subarea_id: int,
+    _admin: Agents = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Agents.id, Agents.name, Agents.username)
+        .join(SubareaMembers, SubareaMembers.agent_id == Agents.id)
+        .where(SubareaMembers.subarea_id == subarea_id)
+        .order_by(Agents.name)
+    )
+    return {"items": [{"id": r[0], "name": r[1], "username": r[2]} for r in result.all()]}
+
+
+@router.post("/admin/subareas/{subarea_id}/members")
+async def add_subarea_member(
+    subarea_id: int,
+    data: MemberRequest,
+    _admin: Agents = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    await _get_subarea_or_404(subarea_id, db)
+    await _get_agent_or_404(data.agent_id, db)
+
+    existing = await db.execute(
+        select(SubareaMembers).where(
+            SubareaMembers.subarea_id == subarea_id, SubareaMembers.agent_id == data.agent_id
+        )
+    )
+    if not existing.scalars().first():
+        db.add(SubareaMembers(subarea_id=subarea_id, agent_id=data.agent_id))
+        await db.commit()
+    return {"message": "Usuário vinculado à subcategoria"}
+
+
+@router.delete("/admin/subareas/{subarea_id}/members/{agent_id}")
+async def remove_subarea_member(
+    subarea_id: int,
+    agent_id: int,
+    _admin: Agents = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    await db.execute(
+        delete(SubareaMembers).where(
+            SubareaMembers.subarea_id == subarea_id, SubareaMembers.agent_id == agent_id
+        )
+    )
+    await db.commit()
+    return {"message": "Usuário desvinculado da subcategoria"}

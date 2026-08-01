@@ -18,4 +18,5 @@ RUN mkdir -p /app/uploads /app/logs
 
 EXPOSE 8000
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Migrations run to completion before the app accepts traffic.
+CMD ["sh", "-c", "python scripts/db_upgrade.py && exec uvicorn main:app --host 0.0.0.0 --port 8000"]

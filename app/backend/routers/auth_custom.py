@@ -4,7 +4,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
@@ -17,7 +17,7 @@ from core.security import (
 )
 from dependencies.session_auth import get_current_agent
 from models.agents import Agents
-from models.areas import AreaMembers, Areas
+from models.areas import AreaMembers, Areas, SubareaMembers, Subareas
 from models.sessions import Sessions
 
 logger = logging.getLogger(__name__)
@@ -42,9 +42,11 @@ class LoginResponse(BaseModel):
     role: str
     token: str
     areas: List[AreaInfo] = []
+    subareas: List[AreaInfo] = []
 
 
 async def _agent_areas(agent_id: int, db: AsyncSession) -> List[AreaInfo]:
+    """Categories this user is responsible for."""
     result = await db.execute(
         select(Areas.id, Areas.name)
         .join(AreaMembers, AreaMembers.area_id == Areas.id)
@@ -52,6 +54,18 @@ async def _agent_areas(agent_id: int, db: AsyncSession) -> List[AreaInfo]:
         .order_by(Areas.name)
     )
     return [AreaInfo(id=row[0], name=row[1]) for row in result.all()]
+
+
+async def _agent_subareas(agent_id: int, db: AsyncSession) -> List[AreaInfo]:
+    """Subcategories this user is responsible for, labelled "Categoria › Sub"."""
+    result = await db.execute(
+        select(Subareas.id, Subareas.name, Areas.name)
+        .join(SubareaMembers, SubareaMembers.subarea_id == Subareas.id)
+        .join(Areas, Areas.id == Subareas.area_id)
+        .where(SubareaMembers.agent_id == agent_id)
+        .order_by(Areas.name, Subareas.name)
+    )
+    return [AreaInfo(id=row[0], name=f"{row[2]} › {row[1]}") for row in result.all()]
 
 
 def _aware(dt: Optional[datetime]) -> Optional[datetime]:
@@ -62,7 +76,11 @@ def _aware(dt: Optional[datetime]) -> Optional[datetime]:
 
 @router.post("/login", response_model=LoginResponse)
 async def login(data: LoginRequest, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Agents).where(Agents.username == data.username))
+    # Case-insensitive so "Adriana.Costa" and "adriana.costa" both work.
+    username = (data.username or "").strip()
+    result = await db.execute(
+        select(Agents).where(func.lower(Agents.username) == username.lower())
+    )
     agent = result.scalars().first()
 
     if not agent:
@@ -104,26 +122,28 @@ async def login(data: LoginRequest, db: AsyncSession = Depends(get_db)):
     db.add(session)
     await db.commit()
 
-    areas = await _agent_areas(agent.id, db)
     return LoginResponse(
         id=agent.id,
         name=agent.name,
         username=agent.username,
         role=agent.role,
         token=token,
-        areas=areas,
+        areas=await _agent_areas(agent.id, db),
+        subareas=await _agent_subareas(agent.id, db),
     )
 
 
 @router.get("/me")
 async def get_me(agent: Agents = Depends(get_current_agent), db: AsyncSession = Depends(get_db)):
     areas = await _agent_areas(agent.id, db)
+    subareas = await _agent_subareas(agent.id, db)
     return {
         "id": agent.id,
         "name": agent.name,
         "username": agent.username,
         "role": agent.role,
         "areas": [a.model_dump() for a in areas],
+        "subareas": [s.model_dump() for s in subareas],
     }
 
 

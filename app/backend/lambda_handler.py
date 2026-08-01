@@ -91,15 +91,15 @@ async def initialize_services_once():
                 sys.path.append("/var/task/backend")
 
             # MODULE_IMPORTS_START
+            from scripts.db_upgrade import run_migrations
             from services.database import initialize_database
-            from services.mock_data import initialize_mock_data
-            from services.auth import initialize_admin_user
+            from services.seed import initialize_seed
             # MODULE_IMPORTS_END
 
             # MODULE_STARTUP_START
+            run_migrations()
             await initialize_database()
-            await initialize_mock_data()
-            await initialize_admin_user()
+            await initialize_seed()
             # MODULE_STARTUP_END
 
             services_initialized = True

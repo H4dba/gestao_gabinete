@@ -7,6 +7,10 @@ import Index from './pages/Index';
 import AgentDashboard from './pages/AgentDashboard';
 import NewDemand from './pages/NewDemand';
 import DemandDetail from './pages/DemandDetail';
+import NewCurriculo from './pages/NewCurriculo';
+import CurriculoDetail from './pages/CurriculoDetail';
+import NewProtocolo from './pages/NewProtocolo';
+import ProtocoloDetail from './pages/ProtocoloDetail';
 import AdminDashboard from './pages/AdminDashboard';
 import AdminDemandDetail from './pages/AdminDemandDetail';
 import AgentProfile from './pages/AgentProfile';
@@ -19,6 +23,10 @@ const AppRoutes = () => (
     <Route path="/agent" element={<AgentDashboard />} />
     <Route path="/agent/new-demand" element={<NewDemand />} />
     <Route path="/agent/demand/:id" element={<DemandDetail />} />
+    <Route path="/agent/curriculos/new" element={<NewCurriculo />} />
+    <Route path="/agent/curriculo/:id" element={<CurriculoDetail />} />
+    <Route path="/agent/protocolos/new" element={<NewProtocolo />} />
+    <Route path="/agent/protocolo/:id" element={<ProtocoloDetail />} />
     <Route path="/admin" element={<AdminDashboard />} />
     <Route path="/admin/demand/:id" element={<AdminDemandDetail />} />
     <Route path="/admin/agent/:id" element={<AgentProfile />} />

@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from core.database import db_manager
 from core.security import hash_password
 from models.agents import Agents
-from models.areas import Areas
+from models.areas import Areas, Subareas
 
 logger = logging.getLogger(__name__)
 
@@ -34,22 +34,122 @@ PRE_REGISTERED_AGENTS = [
     ("Reinaldo Gulias", "reinaldo.gulias", "5331"),
     ("Carolina Candido", "carolina.candido", "4030"),
     ("Balbino", "balbino", "5199"),
+    ("Adriana Costa", "adriana.costa", "6284"),
 ]
 
-DEFAULT_AREAS = [
-    "Infraestrutura urbana",
-    "Saúde",
-    "Transporte",
-    "Educação",
-    "Assistência social",
-    "Segurança pública",
-    "Meio ambiente e zeladoria",
-    "Emprego e renda",
-    "Documentação e atendimento",
-    "Atuação legislativa",
-    "Outros",
-    "Agendar reunião com a vereadora",
+# Users that receive an e-mail for every movement in the system.
+# The address itself is set by the admin panel (or by ADRIANA_EMAIL on first run).
+NOTIFY_ALL_USERS = {
+    "adriana.costa": "ADRIANA_EMAIL",
+}
+
+# Category -> subcategories. Seeded only when the subareas table is empty;
+# categories are matched by name so existing installs keep their ids.
+DEFAULT_TAXONOMY = [
+    (
+        "Infraestrutura urbana",
+        [
+            "Asfalto / pavimentação",
+            "Tapa-buraco",
+            "Iluminação pública",
+            "Saneamento básico",
+            "Drenagem / combate a enchentes",
+            "Calçada e acessibilidade",
+            "Sinalização de trânsito (faixa, lombada, semáforo)",
+        ],
+    ),
+    (
+        "Saúde",
+        [
+            "Consulta / exame",
+            "Vaga em hospital",
+            "Remédio / medicamento",
+            "Ambulância / transporte de paciente (urgência)",
+        ],
+    ),
+    (
+        "Transporte",
+        [
+            "Solicitação de traslado para atendimento médico",
+            "Linha de ônibus",
+            "Ponto de parada",
+            "Transporte público em geral",
+        ],
+    ),
+    (
+        "Educação",
+        [
+            "Vaga em escola / creche",
+            "Reforma de escola",
+            "Transporte escolar",
+            "Auxílio na inscrição do Passaporte Universitário",
+        ],
+    ),
+    (
+        "Assistência social",
+        [
+            "Cesta básica",
+            "Auxílio / benefício social",
+            "Moradia / habitação",
+            "Doação de móveis / roupas",
+        ],
+    ),
+    (
+        "Segurança pública",
+        [
+            "Totem de segurança",
+            "Câmeras de monitoramento",
+            "Iluminação para segurança",
+            "Solicitar ronda da Guarda Municipal",
+        ],
+    ),
+    (
+        "Meio ambiente e zeladoria",
+        [
+            "Limpeza urbana / coleta de lixo",
+            "Poda de árvore",
+            "Praça e área de lazer",
+            "Animais (castração / resgate)",
+        ],
+    ),
+    (
+        "Emprego e renda",
+        [
+            "Solicitação de emprego",
+            "Qualificação profissional / curso",
+        ],
+    ),
+    (
+        "Documentação e atendimento",
+        [
+            "Solicitação de informação",
+            "Emissão de documentos (RG, CPF, carteira de trabalho)",
+        ],
+    ),
+    (
+        "Atuação legislativa",
+        [
+            "Projeto de lei",
+            "Indicação / requerimento",
+            "Audiência pública",
+            "Moção",
+        ],
+    ),
+    (
+        "Outros",
+        ["Demandas que não se encaixam nas categorias acima"],
+    ),
+    (
+        "Agendar reunião com a vereadora",
+        [
+            "Solicitação de reunião presencial",
+            "Solicitação de reunião online",
+            "Solicitação de visita da vereadora ao local",
+        ],
+    ),
 ]
+
+DEFAULT_AREAS = [name for name, _ in DEFAULT_TAXONOMY]
 
 
 async def initialize_seed():
@@ -83,6 +183,7 @@ async def initialize_seed():
             existing = await db.execute(select(Agents).where(Agents.username == username))
             if existing.scalars().first():
                 continue
+            env_var = NOTIFY_ALL_USERS.get(username)
             db.add(
                 Agents(
                     name=name,
@@ -90,15 +191,39 @@ async def initialize_seed():
                     pin=pin,
                     password_hash=hash_password(pin),
                     role="agent",
+                    email=(os.environ.get(env_var) or None) if env_var else None,
+                    notify_all=bool(env_var),
                 )
             )
 
-        # Areas (only if table is empty)
+        # Categories (only if table is empty)
         area_count = (await db.execute(select(func.count(Areas.id)))).scalar() or 0
         if area_count == 0:
             for area_name in DEFAULT_AREAS:
                 db.add(Areas(name=area_name, active=True))
-            logger.info("Seeded default areas")
+            logger.info("Seeded default categories")
 
         await db.commit()
+
+        # Subcategories (only if table is empty). Categories are looked up by
+        # name so installs that already had the 12 categories keep their ids.
+        subarea_count = (await db.execute(select(func.count(Subareas.id)))).scalar() or 0
+        if subarea_count == 0:
+            areas_by_name = {
+                a.name: a for a in (await db.execute(select(Areas))).scalars().all()
+            }
+            seeded = 0
+            for area_name, subarea_names in DEFAULT_TAXONOMY:
+                area = areas_by_name.get(area_name)
+                if not area:
+                    area = Areas(name=area_name, active=True)
+                    db.add(area)
+                    await db.flush()
+                    areas_by_name[area_name] = area
+                for sub_name in subarea_names:
+                    db.add(Subareas(area_id=area.id, name=sub_name, active=True))
+                    seeded += 1
+            await db.commit()
+            logger.info("Seeded %s default subcategories", seeded)
+
     logger.info("Seed initialization complete")

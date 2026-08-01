@@ -58,14 +58,21 @@ async function invoke<T = any>({ url, method = 'GET', data }: InvokeOptions): Pr
   return { data: parsed as T };
 }
 
-export async function uploadFile(file: File): Promise<{ key: string; url: string }> {
+export interface UploadedFile {
+  key: string;
+  url: string;
+  filename: string;
+  content_type: string;
+}
+
+async function postFile(endpoint: string, file: File): Promise<UploadedFile> {
   const form = new FormData();
   form.append('file', file);
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  const res = await fetch(getApiBaseUrl() + '/api/v1/files', {
+  const res = await fetch(getApiBaseUrl() + endpoint, {
     method: 'POST',
     headers,
     body: form,
@@ -73,6 +80,15 @@ export async function uploadFile(file: File): Promise<{ key: string; url: string
   const parsed = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, parsed ?? { detail: 'Falha no upload' });
   return parsed;
+}
+
+export async function uploadFile(file: File): Promise<UploadedFile> {
+  return postFile('/api/v1/files', file);
+}
+
+/** Upload restrito a PDF de até 5MB (currículos e protocolos). */
+export async function uploadPdf(file: File): Promise<UploadedFile> {
+  return postFile('/api/v1/files/pdf', file);
 }
 
 /** Download a file from an authenticated endpoint and trigger a save dialog. */

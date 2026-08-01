@@ -1,12 +1,14 @@
-"""Shared helpers for serializing demands and computing unread markers."""
+"""Shared helpers for serializing demands, resolving responsibles and computing
+unread markers."""
 from datetime import datetime, timezone
-from typing import Dict, Iterable, List, Set
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from models.areas import AreaMembers, SubareaMembers
 from models.demands import Demands
-from models.history import DemandReads, Feedbacks
+from models.history import DemandAssignees, DemandReads, Feedbacks
 
 
 def _iso(dt):
@@ -35,6 +37,10 @@ def serialize_demand(d: Demands) -> Dict:
         "description": d.description,
         "area_id": d.area_id,
         "area_name": d.area_name,
+        "subarea_id": d.subarea_id,
+        "subarea_name": d.subarea_name,
+        "cep": d.cep,
+        "demand_cep": d.demand_cep,
         "photo_keys": d.photo_keys,
         "is_at_location": d.is_at_location,
         "latitude": d.latitude,
@@ -49,6 +55,76 @@ def _aware(dt):
     if dt is not None and dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt
+
+
+# ---------- Responsibility ----------
+# An agent is responsible for a demand when any of these hold:
+#   * they are linked to the demand's category (area_members)
+#   * they are linked to the demand's subcategory (subarea_members)
+#   * the admin assigned the demand to them manually (demand_assignees)
+
+
+async def agent_scope(db: AsyncSession, agent_id: int) -> Tuple[List[int], List[int], List[int]]:
+    """Return (category ids, subcategory ids, manually assigned demand ids)."""
+    area_rows = await db.execute(
+        select(AreaMembers.area_id).where(AreaMembers.agent_id == agent_id)
+    )
+    subarea_rows = await db.execute(
+        select(SubareaMembers.subarea_id).where(SubareaMembers.agent_id == agent_id)
+    )
+    assigned_rows = await db.execute(
+        select(DemandAssignees.demand_id).where(DemandAssignees.agent_id == agent_id)
+    )
+    return (
+        [r[0] for r in area_rows.all()],
+        [r[0] for r in subarea_rows.all()],
+        [r[0] for r in assigned_rows.all()],
+    )
+
+
+def responsible_clause(area_ids: List[int], subarea_ids: List[int], demand_ids: List[int]):
+    """OR-clause matching the demands the given scope is responsible for.
+    Returns None when the scope is empty (i.e. matches nothing)."""
+    clauses = []
+    if area_ids:
+        clauses.append(Demands.area_id.in_(area_ids))
+    if subarea_ids:
+        clauses.append(Demands.subarea_id.in_(subarea_ids))
+    if demand_ids:
+        clauses.append(Demands.id.in_(demand_ids))
+    if not clauses:
+        return None
+    return or_(*clauses)
+
+
+async def is_responsible(db: AsyncSession, agent_id: int, demand: Demands) -> bool:
+    """Whether this agent is responsible for this specific demand."""
+    area_ids, subarea_ids, assigned_ids = await agent_scope(db, agent_id)
+    if demand.area_id is not None and demand.area_id in area_ids:
+        return True
+    if demand.subarea_id is not None and demand.subarea_id in subarea_ids:
+        return True
+    return demand.id in assigned_ids
+
+
+async def responsible_agent_ids(db: AsyncSession, demand: Demands) -> Set[int]:
+    """All agents responsible for a demand, from every source."""
+    ids: Set[int] = set()
+    if demand.area_id is not None:
+        rows = await db.execute(
+            select(AreaMembers.agent_id).where(AreaMembers.area_id == demand.area_id)
+        )
+        ids.update(r[0] for r in rows.all())
+    if demand.subarea_id is not None:
+        rows = await db.execute(
+            select(SubareaMembers.agent_id).where(SubareaMembers.subarea_id == demand.subarea_id)
+        )
+        ids.update(r[0] for r in rows.all())
+    rows = await db.execute(
+        select(DemandAssignees.agent_id).where(DemandAssignees.demand_id == demand.id)
+    )
+    ids.update(r[0] for r in rows.all())
+    return ids
 
 
 async def compute_new_ids(db: AsyncSession, agent_id: int, demands: Iterable[Demands]) -> Set[int]:

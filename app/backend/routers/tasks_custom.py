@@ -7,9 +7,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.database import get_db
 from dependencies.session_auth import get_current_agent
 from models.agents import Agents
-from models.areas import AreaMembers
 from models.demands import Demands
-from services.demand_helpers import compute_new_ids, serialize_demand, status_counters
+from services.demand_helpers import (
+    agent_scope,
+    compute_new_ids,
+    responsible_clause,
+    serialize_demand,
+    status_counters,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,15 +26,12 @@ async def get_my_tasks(
     agent: Agents = Depends(get_current_agent),
     db: AsyncSession = Depends(get_db),
 ):
-    """Demands whose area the current agent is responsible for
-    (tab 'Tarefas da minha área')."""
-    # Areas this agent belongs to
-    area_rows = await db.execute(
-        select(AreaMembers.area_id).where(AreaMembers.agent_id == agent.id)
-    )
-    area_ids = [row[0] for row in area_rows.all()]
+    """Demands the current agent is responsible for — by category, by
+    subcategory or by manual assignment (tab 'Minhas Tarefas')."""
+    area_ids, subarea_ids, assigned_ids = await agent_scope(db, agent.id)
+    clause = responsible_clause(area_ids, subarea_ids, assigned_ids)
 
-    if not area_ids:
+    if clause is None:
         return {
             "items": [],
             "total": 0,
@@ -37,7 +39,7 @@ async def get_my_tasks(
         }
 
     result = await db.execute(
-        select(Demands).where(Demands.area_id.in_(area_ids)).order_by(Demands.created_at.desc())
+        select(Demands).where(clause).order_by(Demands.created_at.desc())
     )
     items = result.scalars().all()
     new_ids = await compute_new_ids(db, agent.id, items)

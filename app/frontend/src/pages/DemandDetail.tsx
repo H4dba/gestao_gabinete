@@ -5,11 +5,16 @@ import { useAuth } from '@/lib/auth-context';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ArrowLeft, Loader2, MapPin, MessageSquare, History } from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import { ArrowLeft, Loader2, MapPin, MessageSquare, History, Save, Home, Plus, LogOut } from 'lucide-react';
 import { toast } from 'sonner';
-import { Demand, parsePhotoKeys } from '@/lib/types';
-import { statusMeta } from '@/lib/status';
+import { Demand, Attachment, parsePhotoKeys, taxonomyLabel } from '@/lib/types';
+import { statusMeta, STATUS_ORDER } from '@/lib/status';
 import { openDaysInfo, signatureText, formatDateTimeBR } from '@/lib/format';
+import DemandAttachments from '@/components/DemandAttachments';
+import BottomNav from '@/components/BottomNav';
 
 interface FeedbackItem { author?: string; message: string; created_at?: string; }
 interface StatusItem { from_status?: string; to_status: string; changed_by?: string; created_at?: string; }
@@ -17,39 +22,81 @@ interface StatusItem { from_status?: string; to_status: string; changed_by?: str
 export default function DemandDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, loading } = useAuth();
+  const { user, loading, logout } = useAuth();
 
   const [demand, setDemand] = useState<Demand | null>(null);
   const [feedbacks, setFeedbacks] = useState<FeedbackItem[]>([]);
   const [statusHistory, setStatusHistory] = useState<StatusItem[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
+
+  // Responsible/admin edit controls
+  const [newStatus, setNewStatus] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!loading && !user) navigate('/');
   }, [user, loading, navigate]);
 
-  useEffect(() => {
-    const load = async () => {
-      setDataLoading(true);
-      try {
-        const [d, h] = await Promise.all([
-          client.apiCall.invoke({ url: `/api/v1/demands/${id}`, method: 'GET' }),
-          client.apiCall.invoke({ url: `/api/v1/demands/${id}/history`, method: 'GET' }),
-        ]);
-        setDemand(d.data);
-        setFeedbacks(h.data.feedbacks || []);
-        setStatusHistory(h.data.status_history || []);
+  const load = async (markRead = true) => {
+    setDataLoading(true);
+    try {
+      const [d, h] = await Promise.all([
+        client.apiCall.invoke({ url: `/api/v1/demands/${id}`, method: 'GET' }),
+        client.apiCall.invoke({ url: `/api/v1/demands/${id}/history`, method: 'GET' }),
+      ]);
+      setDemand(d.data);
+      setNewStatus(d.data.status);
+      setFeedbacks(h.data.feedbacks || []);
+      setStatusHistory(h.data.status_history || []);
+      setAttachments(h.data.attachments || []);
+      if (markRead) {
         // Mark as read
         client.apiCall.invoke({ url: `/api/v1/demands/${id}/read`, method: 'POST' }).catch(() => {});
-      } catch (err: any) {
-        toast.error(err?.data?.detail || 'Erro ao carregar demanda');
-        navigate(-1);
-      } finally {
-        setDataLoading(false);
       }
-    };
+    } catch (err: any) {
+      toast.error(err?.data?.detail || 'Erro ao carregar demanda');
+      navigate(-1);
+    } finally {
+      setDataLoading(false);
+    }
+  };
+
+  useEffect(() => {
     if (id) load();
-  }, [id, navigate]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const handleSave = async () => {
+    if (!demand) return;
+    if (newStatus === 'recusada' && !feedback.trim()) {
+      toast.error('Informe o motivo da recusa.');
+      return;
+    }
+    if (newStatus === demand.status && !feedback.trim()) {
+      toast.error('Altere o status ou escreva um feedback.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await client.apiCall.invoke({
+        url: `/api/v1/demands/${demand.id}/status`,
+        method: 'PUT',
+        data: {
+          status: newStatus !== demand.status ? newStatus : null,
+          feedback: feedback.trim() || null,
+        },
+      });
+      setFeedback('');
+      toast.success('Demanda atualizada');
+      await load(false);
+    } catch (err: any) {
+      toast.error(err?.data?.detail || 'Erro ao salvar');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   if (dataLoading || !demand) {
     return (
@@ -65,7 +112,7 @@ export default function DemandDetail() {
   const showDemandAddr = demand.demand_same_address === false;
 
   return (
-    <div className="min-h-screen bg-background pb-10">
+    <div className="min-h-screen bg-background pb-24 md:pb-10">
       <header className="bg-white border-b sticky top-0 z-10">
         <div className="flex items-center gap-3 p-4 max-w-2xl mx-auto">
           <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
@@ -80,13 +127,40 @@ export default function DemandDetail() {
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline" className={meta.badge}>{meta.dot} {meta.label}</Badge>
           <Badge variant="outline" className={`${days.color} border-transparent`}>{days.label}</Badge>
-          {demand.area_name && <Badge variant="secondary">{demand.area_name}</Badge>}
+          {demand.area_name && <Badge variant="secondary">{taxonomyLabel(demand)}</Badge>}
         </div>
 
         {/* Signature */}
         <p className="text-xs text-muted-foreground italic">
           {signatureText(demand.agent_name, demand.created_at)}
         </p>
+
+        {/* Update status + feedback (area responsibles and admin only) */}
+        {demand.can_edit && (
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-sm">Atualizar Demanda</CardTitle></CardHeader>
+            <CardContent className="space-y-3">
+              <div>
+                <Label className="text-xs">Status</Label>
+                <Select value={newStatus} onValueChange={setNewStatus}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {STATUS_ORDER.map((s) => <SelectItem key={s} value={s}>{statusMeta(s).dot} {statusMeta(s).label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label className="text-xs">
+                  Feedback {newStatus === 'recusada' && <span className="text-red-600">(motivo obrigatório)</span>}
+                </Label>
+                <Textarea value={feedback} onChange={(e) => setFeedback(e.target.value)} rows={3} placeholder="Escreva um feedback sobre a demanda..." />
+              </div>
+              <Button onClick={handleSave} disabled={saving} className="w-full gap-1">
+                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Salvar
+              </Button>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Requester */}
         <Card>
@@ -157,6 +231,16 @@ export default function DemandDetail() {
           </CardContent>
         </Card>
 
+        {/* Attachments (documents, photos, videos) */}
+        <DemandAttachments
+          demandId={demand.id}
+          attachments={attachments}
+          canEdit={!!demand.can_edit}
+          currentUserId={user?.id}
+          isAdmin={user?.role === 'admin'}
+          onChange={() => load(false)}
+        />
+
         {/* Status history */}
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-1"><History className="w-4 h-4" /> Histórico de Status</CardTitle></CardHeader>
@@ -170,6 +254,14 @@ export default function DemandDetail() {
           </CardContent>
         </Card>
       </main>
+
+      <BottomNav
+        items={[
+          { label: 'Início', icon: Home, active: true, onClick: () => navigate('/agent') },
+          { label: 'Nova', icon: Plus, onClick: () => navigate('/agent/new-demand') },
+          { label: 'Sair', icon: LogOut, onClick: logout },
+        ]}
+      />
     </div>
   );
 }

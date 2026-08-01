@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, Integer, String
+from sqlalchemy import Boolean, Column, DateTime, Integer, String
 
 from core.database import Base
 
@@ -21,6 +21,10 @@ class Agents(Base):
     pin = Column(String, nullable=True)
     password_hash = Column(String, nullable=True)
     role = Column(String, nullable=False, default="agent")
+    # E-mail notifications. notify_all = receives every movement in the system
+    # (new demand, status change, feedback, attachment), not just their own.
+    email = Column(String, nullable=True)
+    notify_all = Column(Boolean, nullable=False, default=False, server_default="false")
     # Brute-force lockout
     failed_attempts = Column(Integer, nullable=False, default=0)
     locked_until = Column(DateTime(timezone=True), nullable=True)

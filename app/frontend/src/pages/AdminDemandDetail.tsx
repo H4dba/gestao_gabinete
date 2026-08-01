@@ -1,17 +1,19 @@
 import { client, fileUrl } from '@/lib/api';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useAuth } from '@/lib/auth-context';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { ArrowLeft, Loader2, MapPin, MessageSquare, History, Save } from 'lucide-react';
+import { ArrowLeft, Loader2, MapPin, MessageSquare, History, Save, UserPlus, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { Demand, parsePhotoKeys } from '@/lib/types';
+import { Demand, Attachment, AgentSummary, Assignee, parsePhotoKeys, taxonomyLabel } from '@/lib/types';
 import { statusMeta, STATUS_ORDER } from '@/lib/status';
 import { openDaysInfo, signatureText, formatDateTimeBR } from '@/lib/format';
+import DemandAttachments from '@/components/DemandAttachments';
 
 interface FeedbackItem { author?: string; message: string; created_at?: string; }
 interface StatusItem { from_status?: string; to_status: string; changed_by?: string; created_at?: string; }
@@ -19,10 +21,14 @@ interface StatusItem { from_status?: string; to_status: string; changed_by?: str
 export default function AdminDemandDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const [demand, setDemand] = useState<Demand | null>(null);
   const [feedbacks, setFeedbacks] = useState<FeedbackItem[]>([]);
   const [statusHistory, setStatusHistory] = useState<StatusItem[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [assignees, setAssignees] = useState<Assignee[]>([]);
+  const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [newStatus, setNewStatus] = useState('');
@@ -32,14 +38,17 @@ export default function AdminDemandDetail() {
   const load = async () => {
     setLoading(true);
     try {
-      const [d, h] = await Promise.all([
+      const [d, h, a] = await Promise.all([
         client.apiCall.invoke({ url: `/api/v1/demands/${id}`, method: 'GET' }),
         client.apiCall.invoke({ url: `/api/v1/demands/${id}/history`, method: 'GET' }),
+        client.apiCall.invoke({ url: `/api/v1/admin/demands/${id}/assignees`, method: 'GET' }),
       ]);
       setDemand(d.data);
       setNewStatus(d.data.status);
       setFeedbacks(h.data.feedbacks || []);
       setStatusHistory(h.data.status_history || []);
+      setAttachments(h.data.attachments || []);
+      setAssignees(a.data.items || []);
     } catch (err: any) {
       toast.error(err?.data?.detail || 'Erro ao carregar demanda');
       navigate('/admin');
@@ -49,6 +58,38 @@ export default function AdminDemandDetail() {
   };
 
   useEffect(() => { if (id) load(); /* eslint-disable-next-line */ }, [id]);
+
+  useEffect(() => {
+    client.apiCall.invoke({ url: '/api/v1/admin/agents', method: 'GET' })
+      .then((res) => setAgents(res.data.items || []))
+      .catch(() => {});
+  }, []);
+
+  const assignAgent = async (agentId: string) => {
+    if (!demand || !agentId) return;
+    try {
+      await client.apiCall.invoke({
+        url: `/api/v1/admin/demands/${demand.id}/assignees`, method: 'POST', data: { agent_id: Number(agentId) },
+      });
+      toast.success('Tarefa atribuída');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.data?.detail || 'Erro ao atribuir tarefa');
+    }
+  };
+
+  const unassignAgent = async (agentId: number) => {
+    if (!demand) return;
+    try {
+      await client.apiCall.invoke({
+        url: `/api/v1/admin/demands/${demand.id}/assignees/${agentId}`, method: 'DELETE',
+      });
+      toast.success('Atribuição removida');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.data?.detail || 'Erro ao remover atribuição');
+    }
+  };
 
   const handleSave = async () => {
     if (!demand) return;
@@ -98,7 +139,7 @@ export default function AdminDemandDetail() {
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline" className={meta.badge}>{meta.dot} {meta.label}</Badge>
           <Badge variant="outline" className={`${days.color} border-transparent`}>{days.label}</Badge>
-          {demand.area_name && <Badge variant="secondary">{demand.area_name}</Badge>}
+          {demand.area_name && <Badge variant="secondary">{taxonomyLabel(demand)}</Badge>}
         </div>
         <p className="text-xs text-muted-foreground italic">{signatureText(demand.agent_name, demand.created_at)}</p>
 
@@ -177,6 +218,48 @@ export default function AdminDemandDetail() {
           </CardContent>
         </Card>
 
+        {/* Responsibles: automatic (by category/subcategory) + manual assignment */}
+        <Card>
+          <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-1"><UserPlus className="w-4 h-4" /> Responsáveis pela tarefa</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            {assignees.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Nenhum responsável vinculado a esta demanda ainda.</p>
+            ) : (
+              <div className="space-y-2">
+                {assignees.map((a) => (
+                  <div key={a.id} className="flex items-center justify-between gap-2 text-sm">
+                    <div className="min-w-0">
+                      <p className="font-medium truncate">{a.name}</p>
+                      <p className="text-[11px] text-muted-foreground truncate">{a.reasons.join(' · ')}</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge variant={a.manual ? 'default' : 'outline'} className="text-[10px]">
+                        {a.manual ? 'Manual' : 'Automático'}
+                      </Badge>
+                      {a.manual && (
+                        <Button size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={() => unassignAgent(a.id)}>
+                          <X className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div>
+              <Label className="text-xs">Atribuir manualmente a outro usuário</Label>
+              <Select value="" onValueChange={assignAgent}>
+                <SelectTrigger><SelectValue placeholder="Selecione um usuário" /></SelectTrigger>
+                <SelectContent>
+                  {agents.filter((ag) => !assignees.some((a) => a.id === ag.id)).map((ag) => (
+                    <SelectItem key={ag.id} value={String(ag.id)}>{ag.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </CardContent>
+        </Card>
+
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-1"><MessageSquare className="w-4 h-4" /> Feedbacks</CardTitle></CardHeader>
           <CardContent className="space-y-3">
@@ -190,6 +273,16 @@ export default function AdminDemandDetail() {
             ))}
           </CardContent>
         </Card>
+
+        {/* Attachments (documents, photos, videos) */}
+        <DemandAttachments
+          demandId={demand.id}
+          attachments={attachments}
+          canEdit
+          currentUserId={user?.id}
+          isAdmin={user?.role === 'admin'}
+          onChange={load}
+        />
 
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-1"><History className="w-4 h-4" /> Histórico de Status</CardTitle></CardHeader>

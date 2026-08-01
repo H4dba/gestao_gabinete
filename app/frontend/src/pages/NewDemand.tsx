@@ -9,12 +9,14 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ArrowLeft, Camera, MapPin, Loader2, X } from 'lucide-react';
+import { ArrowLeft, Camera, MapPin, Loader2, X, Home, Plus, LogOut } from 'lucide-react';
 import { toast } from 'sonner';
 import { Area } from '@/lib/types';
+import { DISTRICT_OPTIONS } from '@/lib/catalogs';
+import BottomNav from '@/components/BottomNav';
 
 export default function NewDemand() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -26,6 +28,8 @@ export default function NewDemand() {
   const [requesterPhone, setRequesterPhone] = useState('');
   const [hasWhatsapp, setHasWhatsapp] = useState(false);
   const [acceptsUpdates, setAcceptsUpdates] = useState(false);
+  const [cep, setCep] = useState('');
+  const [cepLoading, setCepLoading] = useState(false);
   const [address, setAddress] = useState('');
   const [neighborhood, setNeighborhood] = useState('');
   const [district, setDistrict] = useState('');
@@ -33,6 +37,8 @@ export default function NewDemand() {
 
   // Demand location
   const [demandSameAddress, setDemandSameAddress] = useState(true);
+  const [demandCep, setDemandCep] = useState('');
+  const [demandCepLoading, setDemandCepLoading] = useState(false);
   const [demandAddress, setDemandAddress] = useState('');
   const [demandNeighborhood, setDemandNeighborhood] = useState('');
   const [demandDistrict, setDemandDistrict] = useState('');
@@ -41,6 +47,15 @@ export default function NewDemand() {
   // Demand details
   const [description, setDescription] = useState('');
   const [areaId, setAreaId] = useState('');
+  const [subareaId, setSubareaId] = useState('');
+
+  // Subcategories of the selected category; drives the second dropdown.
+  const subareaOptions = areas.find((a) => String(a.id) === areaId)?.subareas ?? [];
+
+  const handleAreaChange = (value: string) => {
+    setAreaId(value);
+    setSubareaId('');
+  };
 
   // Photos
   const [photos, setPhotos] = useState<File[]>([]);
@@ -51,6 +66,8 @@ export default function NewDemand() {
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
+  const [gpsError, setGpsError] = useState('');
+  const [manualCoords, setManualCoords] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
 
@@ -67,6 +84,47 @@ export default function NewDemand() {
       .catch(() => toast.error('Erro ao carregar áreas'));
   }, []);
 
+  const formatCep = (raw: string) => {
+    const d = raw.replace(/\D/g, '').slice(0, 8);
+    return d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d;
+  };
+
+  // Last CEP already looked up, per field. The inputs fire both on change (at 8
+  // digits) and on blur, so without this the same CEP would be fetched twice.
+  const lastCepLookup = useRef<Record<string, string>>({});
+
+  // Look up a Brazilian ZIP code (CEP) on ViaCEP and fill the address fields.
+  // O distrito não é preenchido pelo CEP: é uma divisão própria do mandato
+  // (1 a 4), escolhida manualmente no select.
+  const lookupCep = async (
+    field: 'requester' | 'demand',
+    raw: string,
+    setStreet: (v: string) => void,
+    setBairro: (v: string) => void,
+    setLoading: (v: boolean) => void,
+  ) => {
+    const digits = raw.replace(/\D/g, '');
+    if (digits.length !== 8) return;
+    if (lastCepLookup.current[field] === digits) return;
+    lastCepLookup.current[field] = digits;
+    setLoading(true);
+    try {
+      const res = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
+      const data = await res.json();
+      if (data.erro) {
+        toast.error('CEP não encontrado');
+        return;
+      }
+      if (data.logradouro) setStreet(data.logradouro);
+      if (data.bairro) setBairro(data.bairro);
+      toast.success('Endereço preenchido pelo CEP');
+    } catch {
+      toast.error('Erro ao consultar o CEP');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleIsAtLocationChange = (checked: boolean) => {
     setIsAtLocation(checked);
     if (checked) {
@@ -74,12 +132,22 @@ export default function NewDemand() {
     } else {
       setLatitude(null);
       setLongitude(null);
+      setGpsError('');
+      setManualCoords(false);
     }
   };
 
   const captureGPS = () => {
-    if (!navigator.geolocation) {
-      toast.error('GPS não disponível neste dispositivo');
+    setGpsError('');
+    if (!('geolocation' in navigator)) {
+      setGpsError('GPS não disponível neste dispositivo.');
+      setManualCoords(true);
+      return;
+    }
+    // Browsers only expose geolocation on secure origins (HTTPS or localhost).
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      setGpsError('A captura por GPS exige uma conexão segura (HTTPS). Informe as coordenadas manualmente abaixo.');
+      setManualCoords(true);
       return;
     }
     setGpsLoading(true);
@@ -88,13 +156,29 @@ export default function NewDemand() {
         setLatitude(position.coords.latitude);
         setLongitude(position.coords.longitude);
         setGpsLoading(false);
+        setManualCoords(false);
         toast.success('Localização capturada!');
       },
       (error) => {
         setGpsLoading(false);
-        toast.error('Erro ao capturar localização: ' + error.message);
+        let msg: string;
+        switch (error.code) {
+          case error.PERMISSION_DENIED:
+            msg = 'Permissão de localização negada. Habilite o acesso à localização no navegador ou informe manualmente abaixo.';
+            break;
+          case error.POSITION_UNAVAILABLE:
+            msg = 'Localização indisponível no momento. Tente novamente ou informe manualmente.';
+            break;
+          case error.TIMEOUT:
+            msg = 'Tempo esgotado ao obter a localização. Tente novamente ou informe manualmente.';
+            break;
+          default:
+            msg = `Erro ao capturar localização: ${error.message}`;
+        }
+        setGpsError(msg);
+        setManualCoords(true);
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   };
 
@@ -135,6 +219,10 @@ export default function NewDemand() {
       toast.error('Preencha todos os campos obrigatórios');
       return;
     }
+    if (subareaOptions.length > 0 && !subareaId) {
+      toast.error('Selecione a subcategoria da demanda');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -152,21 +240,24 @@ export default function NewDemand() {
           requester_phone: requesterPhone,
           has_whatsapp: hasWhatsapp,
           accepts_updates: acceptsUpdates,
+          cep: cep || null,
           address,
           neighborhood: neighborhood || null,
           district: district || null,
           reference_point: referencePoint || null,
           demand_same_address: demandSameAddress,
+          demand_cep: demandSameAddress ? null : demandCep || null,
           demand_address: demandSameAddress ? null : demandAddress || null,
           demand_neighborhood: demandSameAddress ? null : demandNeighborhood || null,
           demand_district: demandSameAddress ? null : demandDistrict || null,
           demand_reference_point: demandSameAddress ? null : demandReferencePoint || null,
           description,
           area_id: Number(areaId),
+          subarea_id: subareaId ? Number(subareaId) : null,
           photo_keys: JSON.stringify(photoKeys),
           is_at_location: isAtLocation,
-          latitude: isAtLocation ? latitude : null,
-          longitude: isAtLocation ? longitude : null,
+          latitude: isAtLocation && latitude != null && Number.isFinite(latitude) ? latitude : null,
+          longitude: isAtLocation && longitude != null && Number.isFinite(longitude) ? longitude : null,
         },
       });
 
@@ -220,6 +311,27 @@ export default function NewDemand() {
                 <Label htmlFor="accepts_updates" className="text-xs font-normal cursor-pointer">Aceita receber comunicados e atualizações da demanda?</Label>
               </div>
               <div>
+                <Label htmlFor="cep" className="text-xs">CEP</Label>
+                <div className="relative">
+                  <Input
+                    id="cep"
+                    value={cep}
+                    inputMode="numeric"
+                    placeholder="00000-000"
+                    onChange={(e) => {
+                      const v = formatCep(e.target.value);
+                      setCep(v);
+                      if (v.replace(/\D/g, '').length === 8) {
+                        lookupCep('requester', v, setAddress, setNeighborhood, setCepLoading);
+                      }
+                    }}
+                    onBlur={() => lookupCep('requester', cep, setAddress, setNeighborhood, setCepLoading)}
+                  />
+                  {cepLoading && <Loader2 className="w-4 h-4 animate-spin absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground" />}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">Digite o CEP para preencher o endereço automaticamente.</p>
+              </div>
+              <div>
                 <Label htmlFor="address" className="text-xs">Endereço *</Label>
                 <Input id="address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Rua, número" />
               </div>
@@ -229,7 +341,16 @@ export default function NewDemand() {
               </div>
               <div>
                 <Label htmlFor="district" className="text-xs">Distrito</Label>
-                <Input id="district" value={district} onChange={(e) => setDistrict(e.target.value)} placeholder="Distrito" />
+                <Select value={district} onValueChange={setDistrict}>
+                  <SelectTrigger id="district">
+                    <SelectValue placeholder="Selecione o distrito" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {DISTRICT_OPTIONS.map((d) => (
+                      <SelectItem key={d} value={d}>{d}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div>
                 <Label htmlFor="reference_point" className="text-xs">Ponto de Referência</Label>
@@ -251,6 +372,26 @@ export default function NewDemand() {
               {!demandSameAddress && (
                 <div className="space-y-3 pt-2 border-t">
                   <div>
+                    <Label htmlFor="demand_cep" className="text-xs">CEP</Label>
+                    <div className="relative">
+                      <Input
+                        id="demand_cep"
+                        value={demandCep}
+                        inputMode="numeric"
+                        placeholder="00000-000"
+                        onChange={(e) => {
+                          const v = formatCep(e.target.value);
+                          setDemandCep(v);
+                          if (v.replace(/\D/g, '').length === 8) {
+                            lookupCep('demand', v, setDemandAddress, setDemandNeighborhood, setDemandCepLoading);
+                          }
+                        }}
+                        onBlur={() => lookupCep('demand', demandCep, setDemandAddress, setDemandNeighborhood, setDemandCepLoading)}
+                      />
+                      {demandCepLoading && <Loader2 className="w-4 h-4 animate-spin absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground" />}
+                    </div>
+                  </div>
+                  <div>
                     <Label htmlFor="demand_address" className="text-xs">Endereço da Demanda</Label>
                     <Input id="demand_address" value={demandAddress} onChange={(e) => setDemandAddress(e.target.value)} placeholder="Rua, número" />
                   </div>
@@ -260,7 +401,16 @@ export default function NewDemand() {
                   </div>
                   <div>
                     <Label htmlFor="demand_district" className="text-xs">Distrito</Label>
-                    <Input id="demand_district" value={demandDistrict} onChange={(e) => setDemandDistrict(e.target.value)} placeholder="Distrito" />
+                    <Select value={demandDistrict} onValueChange={setDemandDistrict}>
+                      <SelectTrigger id="demand_district">
+                        <SelectValue placeholder="Selecione o distrito" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {DISTRICT_OPTIONS.map((d) => (
+                          <SelectItem key={d} value={d}>{d}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                   <div>
                     <Label htmlFor="demand_reference_point" className="text-xs">Ponto de Referência</Label>
@@ -278,10 +428,10 @@ export default function NewDemand() {
             </CardHeader>
             <CardContent className="space-y-3">
               <div>
-                <Label htmlFor="area" className="text-xs">Área *</Label>
-                <Select value={areaId} onValueChange={setAreaId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione a área" />
+                <Label htmlFor="area" className="text-xs">Categoria *</Label>
+                <Select value={areaId} onValueChange={handleAreaChange}>
+                  <SelectTrigger id="area">
+                    <SelectValue placeholder="Selecione a categoria" />
                   </SelectTrigger>
                   <SelectContent>
                     {areas.map((a) => (
@@ -290,6 +440,21 @@ export default function NewDemand() {
                   </SelectContent>
                 </Select>
               </div>
+              {subareaOptions.length > 0 && (
+                <div>
+                  <Label htmlFor="subarea" className="text-xs">Subcategoria *</Label>
+                  <Select value={subareaId} onValueChange={setSubareaId}>
+                    <SelectTrigger id="subarea">
+                      <SelectValue placeholder="Selecione a subcategoria" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {subareaOptions.map((s) => (
+                        <SelectItem key={s.id} value={String(s.id)}>{s.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               <div>
                 <Label htmlFor="description" className="text-xs">Descrição *</Label>
                 <Textarea id="description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Descreva a demanda em detalhes..." rows={4} />
@@ -330,15 +495,15 @@ export default function NewDemand() {
                 <Label htmlFor="is_at_location" className="text-xs font-normal cursor-pointer">Você está neste momento no local da demanda?</Label>
               </div>
               {isAtLocation && (
-                <div className="pt-2">
+                <div className="pt-2 space-y-3">
                   {gpsLoading ? (
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
                       <Loader2 className="w-4 h-4 animate-spin" /> Capturando localização...
                     </div>
-                  ) : latitude && longitude ? (
+                  ) : latitude != null && longitude != null ? (
                     <div className="bg-green-50 rounded p-3 border border-green-200">
                       <div className="flex items-center gap-2 text-xs text-green-800">
-                        <MapPin className="w-4 h-4" /> Localização capturada com sucesso!
+                        <MapPin className="w-4 h-4" /> Localização definida!
                       </div>
                       <p className="text-xs text-muted-foreground mt-1 font-mono">Lat: {latitude.toFixed(6)}, Lng: {longitude.toFixed(6)}</p>
                     </div>
@@ -346,6 +511,47 @@ export default function NewDemand() {
                     <Button type="button" variant="outline" size="sm" onClick={captureGPS} className="gap-1">
                       <MapPin className="w-4 h-4" /> Tentar Capturar Novamente
                     </Button>
+                  )}
+
+                  {gpsError && (
+                    <p className="text-xs text-red-600">{gpsError}</p>
+                  )}
+
+                  {!gpsLoading && (latitude == null || longitude == null) && !manualCoords && !gpsError && (
+                    <button type="button" className="text-xs text-blue-600 underline" onClick={() => setManualCoords(true)}>
+                      Informar coordenadas manualmente
+                    </button>
+                  )}
+
+                  {manualCoords && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <Label htmlFor="lat" className="text-xs">Latitude</Label>
+                        <Input
+                          id="lat"
+                          inputMode="decimal"
+                          placeholder="-23.550520"
+                          value={latitude != null ? String(latitude) : ''}
+                          onChange={(e) => {
+                            const v = e.target.value.trim();
+                            setLatitude(v === '' ? null : Number(v));
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <Label htmlFor="lng" className="text-xs">Longitude</Label>
+                        <Input
+                          id="lng"
+                          inputMode="decimal"
+                          placeholder="-46.633308"
+                          value={longitude != null ? String(longitude) : ''}
+                          onChange={(e) => {
+                            const v = e.target.value.trim();
+                            setLongitude(v === '' ? null : Number(v));
+                          }}
+                        />
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
@@ -360,6 +566,14 @@ export default function NewDemand() {
           </Button>
         </form>
       </main>
+
+      <BottomNav
+        items={[
+          { label: 'Início', icon: Home, onClick: () => navigate('/agent') },
+          { label: 'Nova', icon: Plus, active: true, onClick: () => navigate('/agent/new-demand') },
+          { label: 'Sair', icon: LogOut, onClick: logout },
+        ]}
+      />
     </div>
   );
 }

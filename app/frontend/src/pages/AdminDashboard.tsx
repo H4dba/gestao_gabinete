@@ -7,22 +7,27 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { LogOut, Users, BarChart3, ClipboardList, Download, Eye, Layers } from 'lucide-react';
+import { LogOut, Users, BarChart3, ClipboardList, Download, Layers, FileText, FileStack } from 'lucide-react';
 import { toast } from 'sonner';
-import { Demand, Area, AgentSummary } from '@/lib/types';
+import { Demand, Area, AgentSummary, taxonomyLabel } from '@/lib/types';
 import { statusMeta, STATUS_ORDER } from '@/lib/status';
+import { DISTRICT_OPTIONS } from '@/lib/catalogs';
 import { openDaysInfo, formatDateBR } from '@/lib/format';
 import AdminAgentsTab from '@/components/admin/AdminAgentsTab';
 import AdminAreasTab from '@/components/admin/AdminAreasTab';
+import AdminCurriculosTab from '@/components/admin/AdminCurriculosTab';
+import AdminProtocolosTab from '@/components/admin/AdminProtocolosTab';
+import { useAutoRefresh } from '@/hooks/use-auto-refresh';
 
 interface Stats {
   by_status: Record<string, number>;
   by_agent: Record<string, number>;
   by_area: Record<string, number>;
+  by_subarea: Record<string, number>;
   total: number;
 }
 
-type TabKey = 'demands' | 'stats' | 'agents' | 'areas';
+type TabKey = 'demands' | 'curriculos' | 'protocolos' | 'stats' | 'agents' | 'areas';
 
 export default function AdminDashboard() {
   const { user, logout } = useAuth();
@@ -37,10 +42,20 @@ export default function AdminDashboard() {
 
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterArea, setFilterArea] = useState('all');
+  const [filterSubarea, setFilterSubarea] = useState('all');
   const [filterAgent, setFilterAgent] = useState('all');
+  const [filterDistrict, setFilterDistrict] = useState('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [sort, setSort] = useState('-created_at');
+
+  // Subcategory options follow the selected category.
+  const subareaOptions = areas.find((a) => String(a.id) === filterArea)?.subareas ?? [];
+
+  const handleFilterAreaChange = (value: string) => {
+    setFilterArea(value);
+    setFilterSubarea('all');
+  };
 
   useEffect(() => {
     if (!user) { navigate('/', { replace: true }); return; }
@@ -51,22 +66,24 @@ export default function AdminDashboard() {
     const q = new URLSearchParams();
     if (filterStatus !== 'all') q.set('status', filterStatus);
     if (filterArea !== 'all') q.set('area_id', filterArea);
+    if (filterSubarea !== 'all') q.set('subarea_id', filterSubarea);
     if (filterAgent !== 'all') q.set('agent_id', filterAgent);
+    if (filterDistrict !== 'all') q.set('district', filterDistrict);
     if (dateFrom) q.set('date_from', dateFrom);
     if (dateTo) q.set('date_to', dateTo);
     q.set('sort', sort);
     return q.toString();
-  }, [filterStatus, filterArea, filterAgent, dateFrom, dateTo, sort]);
+  }, [filterStatus, filterArea, filterSubarea, filterAgent, filterDistrict, dateFrom, dateTo, sort]);
 
-  const fetchDemands = useCallback(async () => {
-    setLoading(true);
+  const fetchDemands = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
+    if (!silent) setLoading(true);
     try {
       const res = await client.apiCall.invoke({ url: `/api/v1/admin/demands?${buildQuery()}`, method: 'GET' });
       setDemands(res.data.items || []);
     } catch (err) {
-      toast.error('Erro ao carregar demandas');
+      if (!silent) toast.error('Erro ao carregar demandas');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [buildQuery]);
 
@@ -93,12 +110,22 @@ export default function AdminDashboard() {
     if (user?.role === 'admin') fetchDemands();
   }, [user, fetchDemands]);
 
+  // New demands show up without the admin refreshing the page.
+  useAutoRefresh(() => {
+    if (user?.role === 'admin') {
+      fetchDemands({ silent: true });
+      fetchMeta();
+    }
+  });
+
   const handleExport = async () => {
     try {
       const q = new URLSearchParams();
       if (filterStatus !== 'all') q.set('status', filterStatus);
       if (filterArea !== 'all') q.set('area_id', filterArea);
+      if (filterSubarea !== 'all') q.set('subarea_id', filterSubarea);
       if (filterAgent !== 'all') q.set('agent_id', filterAgent);
+      if (filterDistrict !== 'all') q.set('district', filterDistrict);
       if (dateFrom) q.set('date_from', dateFrom);
       if (dateTo) q.set('date_to', dateTo);
       await downloadAuthed(`/api/v1/admin/export.xlsx?${q.toString()}`, `demandas_${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -109,9 +136,11 @@ export default function AdminDashboard() {
 
   const tabs: { key: TabKey; label: string; icon: any }[] = [
     { key: 'demands', label: 'Demandas', icon: ClipboardList },
+    { key: 'curriculos', label: 'Currículos', icon: FileText },
+    { key: 'protocolos', label: 'Protocolos', icon: FileStack },
     { key: 'stats', label: 'Indicadores', icon: BarChart3 },
     { key: 'agents', label: 'Agentes', icon: Users },
-    { key: 'areas', label: 'Áreas', icon: Layers },
+    { key: 'areas', label: 'Categorias', icon: Layers },
   ];
 
   return (
@@ -121,12 +150,13 @@ export default function AdminDashboard() {
           <h1 className="text-lg font-bold text-primary">Painel Administrativo</h1>
           <Button size="sm" variant="ghost" onClick={logout}><LogOut className="w-4 h-4" /></Button>
         </div>
-        <div className="flex border-t max-w-5xl mx-auto">
+        {/* Seis abas não cabem numa linha no celular; quebram em duas. */}
+        <div className="grid grid-cols-3 sm:grid-cols-6 border-t max-w-5xl mx-auto">
           {tabs.map((t) => (
             <button
               key={t.key}
               onClick={() => setActiveTab(t.key)}
-              className={`flex-1 py-2 text-xs font-medium border-b-2 transition-colors ${activeTab === t.key ? 'border-primary text-primary' : 'border-transparent text-muted-foreground'}`}
+              className={`py-2 text-xs font-medium border-b-2 transition-colors ${activeTab === t.key ? 'border-primary text-primary' : 'border-transparent text-muted-foreground'}`}
             >
               <t.icon className="w-4 h-4 mx-auto mb-0.5" />
               {t.label}
@@ -143,8 +173,11 @@ export default function AdminDashboard() {
             areas={areas}
             agents={agents}
             filterStatus={filterStatus} setFilterStatus={setFilterStatus}
-            filterArea={filterArea} setFilterArea={setFilterArea}
+            filterArea={filterArea} onFilterAreaChange={handleFilterAreaChange}
+            filterSubarea={filterSubarea} setFilterSubarea={setFilterSubarea}
+            subareaOptions={subareaOptions}
             filterAgent={filterAgent} setFilterAgent={setFilterAgent}
+            filterDistrict={filterDistrict} setFilterDistrict={setFilterDistrict}
             dateFrom={dateFrom} setDateFrom={setDateFrom}
             dateTo={dateTo} setDateTo={setDateTo}
             sort={sort} setSort={setSort}
@@ -152,6 +185,8 @@ export default function AdminDashboard() {
             navigate={navigate}
           />
         )}
+        {activeTab === 'curriculos' && <AdminCurriculosTab agents={agents} />}
+        {activeTab === 'protocolos' && <AdminProtocolosTab agents={agents} />}
         {activeTab === 'stats' && <StatsTab stats={stats} />}
         {activeTab === 'agents' && <AdminAgentsTab agents={agents} reload={fetchMeta} navigate={navigate} />}
         {activeTab === 'areas' && <AdminAreasTab areas={areas} agents={agents} reload={fetchMeta} />}
@@ -163,13 +198,15 @@ export default function AdminDashboard() {
 function DemandsTab(props: any) {
   const {
     demands, loading, areas, agents,
-    filterStatus, setFilterStatus, filterArea, setFilterArea, filterAgent, setFilterAgent,
+    filterStatus, setFilterStatus,
+    filterArea, onFilterAreaChange, filterSubarea, setFilterSubarea, subareaOptions,
+    filterAgent, setFilterAgent, filterDistrict, setFilterDistrict,
     dateFrom, setDateFrom, dateTo, setDateTo, sort, setSort, onExport, navigate,
   } = props;
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
         <Select value={filterStatus} onValueChange={setFilterStatus}>
           <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Status" /></SelectTrigger>
           <SelectContent>
@@ -177,11 +214,18 @@ function DemandsTab(props: any) {
             {STATUS_ORDER.map((s) => <SelectItem key={s} value={s}>{statusMeta(s).label}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Select value={filterArea} onValueChange={setFilterArea}>
-          <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Área" /></SelectTrigger>
+        <Select value={filterArea} onValueChange={onFilterAreaChange}>
+          <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Categoria" /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Todas áreas</SelectItem>
+            <SelectItem value="all">Todas categorias</SelectItem>
             {areas.map((a: Area) => <SelectItem key={a.id} value={String(a.id)}>{a.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={filterSubarea} onValueChange={setFilterSubarea} disabled={subareaOptions.length === 0}>
+          <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Subcategoria" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Todas subcategorias</SelectItem>
+            {subareaOptions.map((s: Area) => <SelectItem key={s.id} value={String(s.id)}>{s.name}</SelectItem>)}
           </SelectContent>
         </Select>
         <Select value={filterAgent} onValueChange={setFilterAgent}>
@@ -189,6 +233,13 @@ function DemandsTab(props: any) {
           <SelectContent>
             <SelectItem value="all">Todos agentes</SelectItem>
             {agents.map((a: AgentSummary) => <SelectItem key={a.id} value={String(a.id)}>{a.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={filterDistrict} onValueChange={setFilterDistrict}>
+          <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Distrito" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Todos distritos</SelectItem>
+            {DISTRICT_OPTIONS.map((d) => <SelectItem key={d} value={d}>Distrito {d}</SelectItem>)}
           </SelectContent>
         </Select>
         <Input type="date" className="h-9 text-xs" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
@@ -235,7 +286,7 @@ function DemandsTab(props: any) {
                   <p className="text-xs text-foreground mb-2 line-clamp-2">{demand.description}</p>
                   <div className="flex items-center justify-between flex-wrap gap-1">
                     <div className="flex items-center gap-2 min-w-0">
-                      {demand.area_name && <Badge variant="secondary" className="text-xs truncate max-w-[120px]">{demand.area_name}</Badge>}
+                      {demand.area_name && <Badge variant="secondary" className="text-xs truncate max-w-[180px]">{taxonomyLabel(demand)}</Badge>}
                       <span className="text-xs text-muted-foreground truncate">por {demand.agent_name}</span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -264,7 +315,8 @@ function StatsTab({ stats }: { stats: Stats | null }) {
         <CardContent><p className="text-3xl font-bold text-primary">{stats.total}</p></CardContent>
       </Card>
       <StatBlock title="Por Status" entries={Object.entries(stats.by_status)} renderKey={(k) => `${statusMeta(k).dot} ${statusMeta(k).label}`} />
-      <StatBlock title="Por Área" entries={Object.entries(stats.by_area)} />
+      <StatBlock title="Por Categoria" entries={Object.entries(stats.by_area)} />
+      <StatBlock title="Por Subcategoria" entries={Object.entries(stats.by_subarea || {})} />
       <Card className="md:col-span-2">
         <CardHeader className="pb-2"><CardTitle className="text-sm">Por Agente</CardTitle></CardHeader>
         <CardContent>

@@ -27,18 +27,19 @@ async def check_database_health() -> bool:
 
 
 async def initialize_database():
-    """Initialize database and create tables"""
+    """Open the database connection.
+
+    The schema itself is owned by alembic (scripts/db_upgrade.py runs
+    `alembic upgrade head` before the app starts), so nothing is created here.
+    """
     if "MGX_IGNORE_INIT_DB" in os.environ:
-        logger.info("Ignore creating tables")
+        logger.info("Ignore database initialization")
         return
     start_time = time.time()
     logger.debug("[DB_OP] Starting database initialization")
     try:
         logger.info("🔧 Starting database initialization...")
         await db_manager.init_db()
-        logger.info("🔧 Database connection initialized, now creating tables if tables not exist...")
-        await db_manager.create_tables()
-        logger.info("🔧 Table creation completed")
         logger.info("Database initialized successfully")
         logger.debug(f"[DB_OP] Database initialization completed in {time.time() - start_time:.4f}s")
     except Exception as e:

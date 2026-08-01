@@ -31,6 +31,27 @@ export const STATUS_ORDER: DemandStatus[] = [
 
 export const TERMINAL_STATUSES = new Set(['concluida', 'recusada']);
 
+const FALLBACK_META: StatusMeta = { label: '', dot: '⚪', badge: 'bg-gray-100 text-gray-700 border-gray-200' };
+
 export function statusMeta(status: string): StatusMeta {
-  return STATUS_META[status] || { label: status, dot: '⚪', badge: 'bg-gray-100 text-gray-700 border-gray-200' };
+  return STATUS_META[status] || { ...FALLBACK_META, label: status };
+}
+
+// Situação profissional do candidato cadastrado na aba Currículos.
+export type CurriculoStatus = 'aguardando_vaga' | 'trabalhando' | 'demitido';
+
+export const CURRICULO_STATUS_META: Record<string, StatusMeta> = {
+  aguardando_vaga: { label: 'Aguardando Vaga', dot: '🟡', badge: 'bg-yellow-100 text-yellow-800 border-yellow-200' },
+  trabalhando: { label: 'Trabalhando', dot: '🟢', badge: 'bg-green-100 text-green-800 border-green-200' },
+  demitido: { label: 'Demitido', dot: '🔴', badge: 'bg-red-100 text-red-800 border-red-200' },
+};
+
+export const CURRICULO_STATUS_ORDER: CurriculoStatus[] = [
+  'aguardando_vaga',
+  'trabalhando',
+  'demitido',
+];
+
+export function curriculoStatusMeta(status: string): StatusMeta {
+  return CURRICULO_STATUS_META[status] || { ...FALLBACK_META, label: status };
 }

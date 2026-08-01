@@ -22,6 +22,17 @@ services:
       ADMIN_USERNAME: "${ADMIN_USERNAME:-Gabinete Itinerante}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-Haz021@@gabinete}"
       ENVIRONMENT: prod
+      # E-mail notifications (see .env.example)
+      NOTIFICATIONS_ENABLED: "${NOTIFICATIONS_ENABLED:-false}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_STARTTLS: "${SMTP_STARTTLS:-true}"
+      SMTP_SSL: "${SMTP_SSL:-false}"
+      SMTP_FROM: "${SMTP_FROM:-Painel do Mandato <nao-responda@gabineteitinerante.local>}"
+      APP_BASE_URL: "${APP_BASE_URL:-}"
+      ADRIANA_EMAIL: "${ADRIANA_EMAIL:-}"
     volumes:
       - uploads:/app/uploads
     depends_on:
